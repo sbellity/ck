@@ -42,6 +42,10 @@ pub fn chunk_text(text: &str, language: Option<&str>) -> Result<Vec<Chunk>> {
             tracing::debug!("Using Ruby tree-sitter parser");
             chunk_ruby(text)
         },
+        Some("go") => {
+            tracing::debug!("Using Go tree-sitter parser");
+            chunk_go(text)
+        },
         _ => {
             tracing::debug!("Using generic chunking strategy");
             chunk_generic(text)
@@ -201,6 +205,27 @@ fn chunk_ruby(text: &str) -> Result<Vec<Chunk>> {
     Ok(chunks)
 }
 
+fn chunk_go(text: &str) -> Result<Vec<Chunk>> {
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_go::language())?;
+
+    let tree = parser.parse(text, None).ok_or_else(|| {
+        anyhow::anyhow!("Failed to parse Go code")
+    })?;
+
+    let mut chunks = Vec::new();
+    let mut cursor = tree.root_node().walk();
+
+    extract_code_chunks(&mut cursor, text, &mut chunks, "go");
+
+    if chunks.is_empty() {
+        return chunk_generic(text);
+    }
+
+    Ok(chunks)
+}
+
+
 
 fn extract_code_chunks(
     cursor: &mut tree_sitter::TreeCursor,
@@ -210,8 +235,8 @@ fn extract_code_chunks(
 ) {
     let node = cursor.node();
     let node_kind = node.kind();
-    
-    
+
+
     let is_chunk = match language {
         "python" => matches!(node_kind, "function_definition" | "class_definition"),
         "typescript" | "javascript" => matches!(
@@ -230,6 +255,10 @@ fn extract_code_chunks(
             node_kind,
             "method" | "class" | "module" | "singleton_method"
         ),
+        "go" => matches!(
+            node_kind,
+            "function_declaration" | "method_declaration" | "type_declaration" | "const_declaration" | "var_declaration"
+        ),
         _ => false,
     };
     
@@ -242,10 +271,10 @@ fn extract_code_chunks(
         let text = &source[start_byte..end_byte];
         
         let chunk_type = match node_kind {
-            "function_definition" | "function_declaration" | "arrow_function" | "function" | "signature" | "function_item" | "def" | "defp" | "method" | "singleton_method" | "defn" | "defn-" => ChunkType::Function,
-            "class_definition" | "class_declaration" | "instance_declaration" | "class" | "instance" | "struct_item" | "enum_item" | "defstruct" | "defrecord" | "deftype" => ChunkType::Class,
+            "function_definition" | "function_declaration" | "arrow_function" | "function" | "signature" | "function_item" | "def" | "defp" | "method" | "singleton_method" | "defn" | "defn-" | "method_declaration" => ChunkType::Function,
+            "class_definition" | "class_declaration" | "instance_declaration" | "class" | "instance" | "struct_item" | "enum_item" | "defstruct" | "defrecord" | "deftype" | "type_declaration" => ChunkType::Class,
             "method_definition" | "defmacro" => ChunkType::Method,
-            "data_type" | "newtype" | "type_synomym" | "type_family" | "impl_item" | "trait_item" | "mod_item" | "defmodule" | "module" | "defprotocol" | "ns" => ChunkType::Module,
+            "data_type" | "newtype" | "type_synomym" | "type_family" | "impl_item" | "trait_item" | "mod_item" | "defmodule" | "module" | "defprotocol" | "ns" | "const_declaration" | "var_declaration" => ChunkType::Module,
             _ => ChunkType::Text,
         };
         
@@ -397,13 +426,78 @@ end
     }
 
     #[test]
+    fn test_chunk_go() {
+        let go_code = r#"
+package main
+
+import "fmt"
+
+// User represents a user in the system
+type User struct {
+    ID   int
+    Name string
+    Age  int
+}
+
+// NewUser creates a new user
+func NewUser(id int, name string, age int) *User {
+    return &User{
+        ID:   id,
+        Name: name,
+        Age:  age,
+    }
+}
+
+// GetName returns the user's name
+func (u *User) GetName() string {
+    return u.Name
+}
+
+// SetName sets the user's name
+func (u *User) SetName(name string) {
+    u.Name = name
+}
+
+// Constants
+const (
+    MaxUsers = 1000
+    Version  = "1.0.0"
+)
+
+// Global variables
+var (
+    userCount int
+    db        *Database
+)
+
+func main() {
+    user := NewUser(1, "Alice", 30)
+    fmt.Printf("User: %s\n", user.GetName())
+}
+"#;
+
+        let chunks = chunk_go(go_code).unwrap();
+        assert!(!chunks.is_empty());
+
+        // Should find functions, methods, type declarations, const, and var declarations
+        let chunk_types: Vec<&ChunkType> = chunks.iter().map(|c| &c.chunk_type).collect();
+
+        // Should have function declarations
+        assert!(chunk_types.contains(&&ChunkType::Function));
+        // Should have type/struct declarations
+        assert!(chunk_types.contains(&&ChunkType::Class));
+        // Should have const and var declarations
+        assert!(chunk_types.contains(&&ChunkType::Module));
+    }
+
+    #[test]
     fn test_language_detection_fallback() {
         // Test that unknown languages fall back to generic chunking
         let generic_text = "Some text\nwith multiple lines\nto chunk generically";
-        
+
         let chunks_unknown = chunk_text(generic_text, Some("unknown_language")).unwrap();
         let chunks_generic = chunk_generic(generic_text).unwrap();
-        
+
         // Should produce the same result
         assert_eq!(chunks_unknown.len(), chunks_generic.len());
         assert_eq!(chunks_unknown[0].text, chunks_generic[0].text);

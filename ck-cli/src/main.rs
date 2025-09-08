@@ -154,7 +154,7 @@ struct Cli {
     #[arg(long = "no-ignore", help = "Don't respect .gitignore files")]
     no_ignore: bool,
     
-    #[arg(long = "full-section", help = "Return complete code sections (functions/classes) instead of just matching lines. Uses tree-sitter to identify semantic boundaries. Supported: Python, JavaScript, TypeScript, Haskell, Rust, Ruby")]
+    #[arg(long = "full-section", help = "Return complete code sections (functions/classes) instead of just matching lines. Uses tree-sitter to identify semantic boundaries. Supported: Python, JavaScript, TypeScript, Haskell, Rust, Ruby, Go")]
     full_section: bool,
     
     #[arg(short = 'q', long = "quiet", help = "Suppress status messages and progress indicators")]
